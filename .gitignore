@@ -1,0 +1,12 @@
+# Agent run state, rebuilt on each run
+.ralph/
+.iris/
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+
+# Environment
+.env
+.env.local
