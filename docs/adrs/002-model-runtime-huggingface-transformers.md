@@ -1,7 +1,7 @@
 # 002. Model Runtime — Hugging Face Transformers
 
 ## Status
-Proposed
+Accepted
 
 ## Context
 The requirement mandates using `dslim/bert-base-NER` "as-is" without modification. This model is published on Hugging Face in the Transformers library format. The decision register (DEC-003) listed the model runtime framework as "Open for architecture decision." Three main options exist for running a BERT-based NER model:
