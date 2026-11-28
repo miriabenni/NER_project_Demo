@@ -65,9 +65,20 @@ class StubAuthMiddleware(BaseHTTPMiddleware):
 
         # Inject tenant context into request state
         request.state.tenant_id = tenant_id
-        # Default to first user's role for now (stub — real auth would identify the user)
-        request.state.username = users[0]["username"] if users else "unknown"
-        request.state.role = users[0]["role"] if users else "user"
+
+        # Look up username from X-Username header if present, otherwise default to first user
+        username = request.headers.get("X-Username", "")
+        matched_user = None
+        if username:
+            for u in users:
+                if u["username"] == username:
+                    matched_user = u
+                    break
+        if matched_user is None:
+            matched_user = users[0] if users else {"username": "unknown", "role": "user"}
+
+        request.state.username = matched_user["username"]
+        request.state.role = matched_user["role"]
 
         response = await call_next(request)
         return response

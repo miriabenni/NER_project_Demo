@@ -84,9 +84,8 @@ async def test_protected_endpoint_requires_auth(inmem_db, settings):
         await conn.close()
 
     from app.middleware.auth import StubAuthMiddleware
-    from app.api.tenants import settings_dep as _sd
-    import app.api.tenants as tenants_module
-    tenants_module.settings_dep = settings
+    from app.api.tenants import set_settings
+    set_settings(settings)
 
     app.add_middleware(StubAuthMiddleware, settings=settings)
 
@@ -114,9 +113,8 @@ async def test_protected_endpoint_rejects_unknown_tenant(inmem_db, settings):
         await conn.close()
 
     from app.middleware.auth import StubAuthMiddleware
-    from app.api.tenants import settings_dep as _sd
-    import app.api.tenants as tenants_module
-    tenants_module.settings_dep = settings
+    from app.api.tenants import set_settings
+    set_settings(settings)
 
     app.add_middleware(StubAuthMiddleware, settings=settings)
 

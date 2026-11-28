@@ -1,10 +1,11 @@
-"""Tenant service — seed test users and query tenant entity types."""
+"""Tenant service — seed test users and manage tenant entity type configuration."""
 
 import logging
+from typing import Any
 
 from app.config import Settings
-from app.database.connection import execute_insert, execute_query
-from app.models.tenant import TenantEntityType
+from app.database.connection import execute_insert, execute_query, execute_write
+from app.models.tenant import TenantConfig, TenantConfigUpdate, TenantEntityType, VALID_ENTITY_TYPES
 
 logger = logging.getLogger(__name__)
 
@@ -72,3 +73,54 @@ async def seed_all_tenants(settings: Settings) -> None:
     for tenant_id in settings.test_users.keys():
         await seed_default_entity_types(tenant_id)
     logger.info("Seeded all tenants with entity types")
+
+
+async def get_tenant_config(tenant_id: str) -> TenantConfig:
+    """Get tenant entity type configuration."""
+    entity_types = await get_tenant_entity_types(tenant_id)
+    return TenantConfig(tenant_id=tenant_id, entity_types=entity_types)
+
+
+async def update_tenant_config(tenant_id: str, config_update: TenantConfigUpdate) -> TenantConfig:
+    """Update tenant entity type configuration (admin only).
+
+    Replaces all existing entity types with the new configuration.
+    Uses parameterized queries for defense-in-depth.
+    """
+    # Delete existing entity types for this tenant
+    await execute_write(
+        "DELETE FROM tenant_entity_types WHERE tenant_id = ?",
+        (tenant_id,),
+    )
+
+    # Insert new entity types
+    for item in config_update.entity_types:
+        await execute_insert(
+            "INSERT INTO tenant_entity_types (tenant_id, entity_type, display_label) "
+            "VALUES (?, ?, ?)",
+            (tenant_id, item["entity_type"], item["display_label"]),
+        )
+
+    logger.info(
+        "Updated entity types for tenant %s: %s",
+        tenant_id,
+        [item["entity_type"] for item in config_update.entity_types],
+    )
+
+    # Return the updated config
+    entity_types = await get_tenant_entity_types(tenant_id)
+    return TenantConfig(tenant_id=tenant_id, entity_types=entity_types)
+
+
+async def get_user_role(tenant_id: str, username: str) -> str | None:
+    """Get the role of a user within a tenant.
+
+    Returns None if the user is not found.
+    """
+    rows = await execute_query(
+        "SELECT role FROM users WHERE tenant_id = ? AND username = ?",
+        (tenant_id, username),
+    )
+    if rows:
+        return rows[0]["role"]
+    return None

@@ -1,0 +1,123 @@
+"""Document upload and listing API endpoints."""
+
+import logging
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile as FastAPIUploadFile
+from starlette.requests import Request
+
+from app.config import Settings
+from app.services.document import list_documents, save_document, validate_pdf_has_text_layer
+from app.api.tenants import _get_settings
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/documents", tags=["documents"])
+
+
+def get_tenant_id_from_request(request: Request) -> str:
+    """Extract tenant_id from authenticated request state."""
+    tenant_id = getattr(request.state, "tenant_id", None)
+    if not tenant_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return tenant_id
+
+
+@router.post("/upload", status_code=201)
+async def upload_document(
+    request: Request,
+    file: FastAPIUploadFile = File(...),
+    settings: Settings = Depends(_get_settings),
+) -> dict[str, Any]:
+    """Upload a TXT or PDF document for entity extraction.
+
+    Validates file format (txt/pdf only), file size (≤10 MB), and PDF text layer.
+    Returns the document record on success.
+    """
+    tenant_id = get_tenant_id_from_request(request)
+
+    # Validate filename and format
+    filename = file.filename or ""
+    if not filename:
+        raise HTTPException(status_code=400, detail="Missing filename")
+
+    # Determine format from extension
+    ext = Path(filename).suffix.lower().lstrip(".")
+    if ext not in ("txt", "pdf"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file format '{ext}'. Allowed: txt, pdf",
+        )
+
+    # Read file content (streaming through memory for validation)
+    content = await file.read()
+    size_bytes = len(content)
+
+    # Validate file size
+    max_size = settings.max_upload_size_mb * 1024 * 1024
+    if size_bytes > max_size:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File size {size_bytes} bytes exceeds limit of {max_size} bytes ({settings.max_upload_size_mb} MB)",
+        )
+
+    # For PDF, check text layer
+    if ext == "pdf":
+        # Write to temp file for PyMuPDF check
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+            tmp.write(content)
+            tmp_path = tmp.name
+
+        try:
+            has_text = await validate_pdf_has_text_layer(tmp_path)
+            if not has_text:
+                raise HTTPException(
+                    status_code=400,
+                    detail="PDF has no extractable text layer. Only PDFs with text layers are accepted.",
+                )
+        finally:
+            Path(tmp_path).unlink(missing_ok=True)
+
+    # Save the document
+    doc = await save_document(tenant_id, filename, content, ext, settings)
+
+    # Trigger background extraction dispatch (stub — CAP-3 will implement the actual extraction)
+    # For now, the document stays in "uploaded" status until CAP-3 picks it up
+    logger.info(
+        "Document %s uploaded by tenant %s, queued for extraction",
+        filename,
+        tenant_id,
+    )
+
+    return {
+        "id": doc.id,
+        "tenant_id": doc.tenant_id,
+        "filename": doc.filename,
+        "format": doc.format,
+        "size_bytes": doc.size_bytes,
+        "processing_status": doc.processing_status,
+    }
+
+
+@router.get("")
+async def list_documents_endpoint(
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """List documents for the authenticated tenant with pagination.
+
+    Returns documents ordered by id descending (newest first) with total count.
+    """
+    tenant_id = get_tenant_id_from_request(request)
+
+    result = await list_documents(tenant_id, limit=limit, offset=offset)
+    logger.info(
+        "Listed %d/%d documents for tenant %s",
+        len(result["documents"]),
+        result["total"],
+        tenant_id,
+    )
+    return result
