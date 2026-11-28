@@ -8,23 +8,17 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile as FastAPIUploadFile
 from starlette.requests import Request
 
+from app.api.deps import get_tenant_id_from_request
 from app.config import Settings
 from app.database.connection import execute_write
 from app.models.entity import ExtractionTask
 from app.services.document import list_documents, save_document, validate_pdf_has_text_layer
+from app.services.entity import get_document_detail
 from app.api.tenants import _get_settings
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
-
-
-def get_tenant_id_from_request(request: Request) -> str:
-    """Extract tenant_id from authenticated request state."""
-    tenant_id = getattr(request.state, "tenant_id", None)
-    if not tenant_id:
-        raise HTTPException(status_code=401, detail="Authentication required")
-    return tenant_id
 
 
 @router.post("/upload", status_code=201)
@@ -139,3 +133,28 @@ async def list_documents_endpoint(
         tenant_id,
     )
     return result
+
+
+@router.get("/{document_id}")
+async def get_document(
+    document_id: int,
+    request: Request,
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """Return a tenant-owned document with its extracted entities."""
+    tenant_id = get_tenant_id_from_request(request)
+    detail = await get_document_detail(document_id, tenant_id, limit=limit, offset=offset)
+    if detail is None:
+        logger.warning(
+            "Document %s is not accessible to tenant %s",
+            document_id,
+            tenant_id,
+            extra={
+                "operation": "document_detail_denied",
+                "tenant_id": tenant_id,
+                "document_id": document_id,
+            },
+        )
+        raise HTTPException(status_code=404, detail="Document not found")
+    return detail
