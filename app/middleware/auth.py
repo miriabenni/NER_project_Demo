@@ -28,8 +28,9 @@ class StubAuthMiddleware(BaseHTTPMiddleware):
         if request.url.path == "/health":
             return await call_next(request)
 
-        # Exempt static files
-        if request.url.path.startswith("/static/"):
+        # Exempt static files and the single-page application shell.
+        # The page holds no tenant data; its API calls are still authenticated.
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
             return await call_next(request)
 
         tenant_id = request.headers.get("X-Tenant-ID")

@@ -5,14 +5,237 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Entity Extraction Service</title>
     <style>
-        body { font-family: system-ui, sans-serif; margin: 2rem; }
-        h1 { color: #333; }
-        .info { color: #666; }
+        :root { color-scheme: light; }
+        body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 60rem; padding: 1.5rem; color: #1a1a1a; background: #fff; }
+        h1 { font-size: 1.6rem; margin-bottom: .25rem; }
+        h2 { font-size: 1.2rem; margin-top: 1.5rem; }
+        label { display: block; font-weight: 600; margin-top: .75rem; }
+        input, select, button { font: inherit; padding: .4rem .6rem; border: 1px solid #555; border-radius: 4px; }
+        input, select { min-width: 14rem; }
+        button { background: #fff; color: #1a1a1a; cursor: pointer; }
+        button:hover { background: #eef2f7; }
+        :focus-visible { outline: 3px solid #0645ad; outline-offset: 2px; }
+        .context, .view { border: 1px solid #bbb; border-radius: 6px; padding: 1rem; margin-top: 1rem; }
+        .hidden { display: none; }
+        nav button[aria-current="true"] { font-weight: 700; border-color: #0645ad; }
+        table { border-collapse: collapse; width: 100%; margin-top: .75rem; }
+        th, td { border-bottom: 1px solid #ddd; padding: .45rem; text-align: left; }
+        .actions button { margin-right: .35rem; }
+        .message { margin-top: .75rem; font-weight: 600; }
+        .error { color: #a11212; }
+        .muted { color: #555; }
     </style>
 </head>
 <body>
     <h1>Multi-Tenant Entity Extraction Service</h1>
-    <p class="info">Upload documents to extract named entities.</p>
-    <p class="info">Frontend implementation in subsequent capabilities.</p>
+    <p class="muted">Upload a document, then review the entities extracted from it.</p>
+
+    <section class="context" aria-label="Tenant context">
+        <label for="tenant">Tenant ID</label>
+        <input id="tenant" value="tenantA" autocomplete="off">
+        <label for="username">Username</label>
+        <input id="username" value="adminA" autocomplete="off">
+    </section>
+
+    <nav aria-label="Views">
+        <button type="button" data-view="upload" aria-current="true">Upload</button>
+        <button type="button" data-view="documents">Documents</button>
+        <button type="button" data-view="review">Entity review</button>
+    </nav>
+
+    <section class="view" id="view-upload" aria-label="Upload view">
+        <h2>Upload a document</h2>
+        <form id="upload-form">
+            <label for="file">TXT or PDF file (max 10 MB)</label>
+            <input id="file" name="file" type="file" accept=".txt,.pdf" required>
+            <p><button type="submit">Upload and extract</button></p>
+        </form>
+        <p class="message" id="upload-message" role="status"></p>
+    </section>
+
+    <section class="view hidden" id="view-documents" aria-label="Document list view">
+        <h2>Documents</h2>
+        <p><button type="button" id="refresh-documents">Refresh list</button></p>
+        <table>
+            <thead><tr><th scope="col">ID</th><th scope="col">Filename</th><th scope="col">Status</th><th scope="col">Entities</th></tr></thead>
+            <tbody id="document-rows"></tbody>
+        </table>
+        <p class="message" id="documents-message" role="status"></p>
+    </section>
+
+    <section class="view hidden" id="view-review" aria-label="Entity review view">
+        <h2>Entity review</h2>
+        <label for="type-filter">Filter by type</label>
+        <select id="type-filter">
+            <option value="">All types</option>
+            <option value="PER">PER</option>
+            <option value="ORG">ORG</option>
+            <option value="LOC">LOC</option>
+            <option value="MISC">MISC</option>
+        </select>
+        <p><button type="button" id="refresh-entities">Refresh entities</button></p>
+        <table>
+            <thead><tr><th scope="col">Text</th><th scope="col">Type</th><th scope="col">Confidence</th><th scope="col">Review</th></tr></thead>
+            <tbody id="entity-rows"></tbody>
+        </table>
+        <p class="message" id="review-message" role="status"></p>
+    </section>
+
+    <script>
+        const views = ["upload", "documents", "review"];
+
+        function tenantHeaders() {
+            return {
+                "X-Tenant-ID": document.getElementById("tenant").value.trim(),
+                "X-Username": document.getElementById("username").value.trim()
+            };
+        }
+
+        function showView(name) {
+            views.forEach(function (view) {
+                document.getElementById("view-" + view).classList.toggle("hidden", view !== name);
+            });
+            document.querySelectorAll("nav button").forEach(function (button) {
+                button.setAttribute("aria-current", String(button.dataset.view === name));
+            });
+            if (name === "documents") { loadDocuments(); }
+            if (name === "review") { loadEntities(); }
+        }
+
+        document.querySelectorAll("nav button").forEach(function (button) {
+            button.addEventListener("click", function () { showView(button.dataset.view); });
+        });
+
+        function report(id, text, isError) {
+            const element = document.getElementById(id);
+            element.textContent = text;
+            element.classList.toggle("error", Boolean(isError));
+        }
+
+        async function api(path, options) {
+            const config = Object.assign({}, options || {});
+            config.headers = Object.assign({}, tenantHeaders(), config.headers || {});
+            const response = await fetch(path, config);
+            if (!response.ok) {
+                const detail = await response.json().catch(function () { return {}; });
+                throw new Error(detail.detail || ("Request failed: " + response.status));
+            }
+            return response.json();
+        }
+
+        document.getElementById("upload-form").addEventListener("submit", async function (event) {
+            event.preventDefault();
+            const file = document.getElementById("file").files[0];
+            if (!file) { return; }
+            const form = new FormData();
+            form.append("file", file);
+            try {
+                const created = await api("/api/documents/upload", { method: "POST", body: form });
+                report("upload-message", "Uploaded document " + created.id + " (" + created.processing_status + ").");
+                document.getElementById("file").value = "";
+                showView("documents");
+            } catch (error) {
+                report("upload-message", error.message, true);
+            }
+        });
+
+        document.getElementById("refresh-documents").addEventListener("click", loadDocuments);
+
+        async function loadDocuments() {
+            const body = document.getElementById("document-rows");
+            body.replaceChildren();
+            try {
+                const data = await api("/api/documents?limit=50");
+                data.documents.forEach(function (doc) {
+                    const row = document.createElement("tr");
+                    [doc.id, doc.filename, doc.processing_status].forEach(function (value) {
+                        const cell = document.createElement("td");
+                        cell.textContent = String(value);
+                        row.appendChild(cell);
+                    });
+                    const actionCell = document.createElement("td");
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.textContent = "View entities";
+                    button.addEventListener("click", async function () {
+                        try {
+                            const detail = await api("/api/documents/" + doc.id);
+                            const entities = document.getElementById("entity-rows");
+                            entities.replaceChildren();
+                            detail.entities.forEach(function (entity) { appendEntityRow(entities, entity); });
+                            report("review-message", "Showing " + detail.entities_total + " entities for " + doc.filename + ".");
+                            showView("review");
+                        } catch (error) {
+                            report("review-message", error.message, true);
+                        }
+                    });
+                    actionCell.appendChild(button);
+                    row.appendChild(actionCell);
+                    body.appendChild(row);
+                });
+                report("documents-message", data.total + " document(s) found.");
+            } catch (error) {
+                report("documents-message", error.message, true);
+            }
+        }
+
+        document.getElementById("refresh-entities").addEventListener("click", loadEntities);
+        document.getElementById("type-filter").addEventListener("change", loadEntities);
+
+        async function loadEntities() {
+            const body = document.getElementById("entity-rows");
+            body.replaceChildren();
+            const filter = document.getElementById("type-filter").value;
+            const query = filter ? ("?type=" + encodeURIComponent(filter) + "&limit=50") : "?limit=50";
+            try {
+                const data = await api("/api/entities" + query);
+                data.entities.forEach(function (entity) { appendEntityRow(body, entity); });
+                report("review-message", data.total + " entity/entities found.");
+            } catch (error) {
+                report("review-message", error.message, true);
+            }
+        }
+
+        function appendEntityRow(body, entity) {
+            const row = document.createElement("tr");
+            [entity.matched_text, entity.entity_type, entity.confidence].forEach(function (value) {
+                const cell = document.createElement("td");
+                cell.textContent = String(value);
+                row.appendChild(cell);
+            });
+            const actions = document.createElement("td");
+            actions.className = "actions";
+            ["correct", "wrong", "corrected"].forEach(function (action) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = action;
+                button.addEventListener("click", function () { submitReview(entity.id, action); });
+                actions.appendChild(button);
+            });
+            row.appendChild(actions);
+            body.appendChild(row);
+        }
+
+        async function submitReview(entityId, action) {
+            const payload = { action: action };
+            if (action === "corrected") {
+                const value = window.prompt("Corrected value for entity " + entityId + ":");
+                if (value === null || !value.trim()) { return; }
+                payload.corrected_value = value;
+            }
+            try {
+                await api("/api/entities/" + entityId + "/review", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload)
+                });
+                report("review-message", "Recorded '" + action + "' for entity " + entityId + ".");
+            } catch (error) {
+                report("review-message", error.message, true);
+            }
+        }
+
+        loadDocuments();
+    </script>
 </body>
 </html>

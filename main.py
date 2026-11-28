@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
 from app.config import Settings, load_config, parse_args
@@ -98,6 +99,15 @@ def create_app() -> FastAPI:
     # Include document API router
     from app.api.documents import router as documents_router
     app.include_router(documents_router)
+
+    # Include entity review API router
+    from app.api.entities import router as entities_router
+    app.include_router(entities_router)
+
+    # Serve the single-page application shell (no tenant data in the page)
+    @app.get("/", include_in_schema=False)
+    async def index() -> FileResponse:
+        return FileResponse(Path("static") / "index.html")
 
     # In-process extraction queue (worker started in the lifespan)
     from app.services.extraction_queue import ExtractionQueue
