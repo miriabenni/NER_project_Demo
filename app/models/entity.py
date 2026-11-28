@@ -1,6 +1,9 @@
-"""Pydantic schemas for extracted entities and corrections."""
+"""Pydantic schemas for extracted entities, corrections and extraction tasks."""
 
 from pydantic import BaseModel, Field
+
+ENTITY_TYPES: tuple[str, ...] = ("PER", "ORG", "LOC", "MISC")
+MODEL_NAME: str = "dslim/bert-base-NER"
 
 
 class ExtractedEntity(BaseModel):
@@ -36,3 +39,11 @@ class CorrectionInput(BaseModel):
 
     corrected_value: str | None = None
     correction_type: str = Field(..., pattern="^(correct|wrong|corrected)$")
+
+
+class ExtractionTask(BaseModel):
+    """Payload dispatched from the upload handler to the extraction worker."""
+
+    document_id: int
+    tenant_id: str = Field(..., min_length=1)
+    model_name: str = MODEL_NAME

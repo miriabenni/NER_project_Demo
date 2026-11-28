@@ -45,7 +45,7 @@ async def save_document(
 
     # Create DB record
     size_bytes = len(content)
-    await execute_insert(
+    document_id = await execute_insert(
         "INSERT INTO documents (tenant_id, filename, format, size_bytes, storage_path, processing_status) "
         "VALUES (?, ?, ?, ?, ?, ?)",
         (tenant_id, filename, fmt, size_bytes, str(file_path), "uploaded"),
@@ -59,6 +59,7 @@ async def save_document(
     )
 
     return DocumentUpload(
+        id=document_id,
         tenant_id=tenant_id,
         filename=filename,
         format=fmt,

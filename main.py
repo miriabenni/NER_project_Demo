@@ -54,6 +54,7 @@ async def lifespan(app: FastAPI):
             "ner",
             model=settings.model_name,
             cache_dir=settings.model_cache_dir,
+            aggregation_strategy="simple",
         )
         logger.info("NER model loaded successfully from %s", settings.model_cache_dir)
     except Exception as e:
@@ -62,12 +63,19 @@ async def lifespan(app: FastAPI):
         ner_pipeline = None
 
     app.state.ner_pipeline = ner_pipeline
+
+    # 5. Start the background extraction worker
+    queue = getattr(app.state, "extraction_queue", None)
+    if queue is not None:
+        await queue.start()
     logger.info("Application startup complete")
 
     yield
 
     # Shutdown
     logger.info("Application shutting down")
+    if queue is not None:
+        await queue.stop()
 
 
 def create_app() -> FastAPI:
@@ -90,6 +98,12 @@ def create_app() -> FastAPI:
     # Include document API router
     from app.api.documents import router as documents_router
     app.include_router(documents_router)
+
+    # In-process extraction queue (worker started in the lifespan)
+    from app.services.extraction_queue import ExtractionQueue
+    app.state.extraction_queue = ExtractionQueue(
+        pipeline_getter=lambda: getattr(app.state, "ner_pipeline", None)
+    )
 
     # Mount static files
     static_dir = Path("static")
