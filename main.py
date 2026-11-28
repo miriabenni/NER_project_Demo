@@ -84,8 +84,12 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     # Include tenant API router
-    from app.api.tenants import router as tenants_router
+    from app.api.tenants import router as tenants_router, set_settings as set_tenant_settings
     app.include_router(tenants_router)
+
+    # Include document API router
+    from app.api.documents import router as documents_router
+    app.include_router(documents_router)
 
     # Mount static files
     static_dir = Path("static")
@@ -108,9 +112,8 @@ def main() -> None:
     app.state.settings = settings
 
     # Wire settings into the tenants API dependency
-    from app.api.tenants import settings_dep as _sd
-    import app.api.tenants as tenants_module
-    tenants_module.settings_dep = settings
+    from app.api.tenants import set_settings as set_tenant_settings
+    set_tenant_settings(settings)
 
     # Add auth middleware (wraps the app)
     app.add_middleware(StubAuthMiddleware, settings=settings)
