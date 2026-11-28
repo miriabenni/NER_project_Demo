@@ -1,7 +1,7 @@
 # 001. Backend Framework — Python with FastAPI
 
 ## Status
-Proposed
+Accepted
 
 ## Context
 The requirement document mandates no Docker, embedded SQLite, and a pretrained Hugging Face NER model. The backend technology stack was listed as "Open for architecture decision" (DEC-001). The model `dslim/bert-base-NER` is a Hugging Face Transformers model — a Python ecosystem artifact. The backend must:

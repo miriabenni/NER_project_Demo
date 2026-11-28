@@ -1,0 +1,134 @@
+"""Application entry point — Multi-Tenant Entity Extraction Service.
+
+Loads config, initializes database, pre-loads NER pipeline,
+sets up middleware, registers endpoints, and starts uvicorn.
+"""
+
+import asyncio
+import logging
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from starlette.staticfiles import StaticFiles
+
+from app.config import Settings, load_config, parse_args
+from app.database.connection import init_connection_pool
+from app.database.schema import init_db
+from app.logging_config import setup_logging
+from app.middleware.auth import StubAuthMiddleware
+from app.services.tenant import seed_all_tenants
+
+logger = logging.getLogger(__name__)
+
+# Global pipeline reference — set during startup
+ner_pipeline = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifecycle: startup and shutdown."""
+    global ner_pipeline
+
+    settings: Settings = app.state.settings
+
+    # 1. Initialize database connection pool
+    await init_connection_pool(settings.database_path)
+    logger.info("Database connection pool initialized")
+
+    # 2. Initialize schema
+    await init_db()
+    logger.info("Database schema initialized")
+
+    # 3. Seed test tenants and users
+    await seed_all_tenants(settings)
+    logger.info("Tenants and users seeded")
+
+    # 4. Pre-load NER model
+    logger.info("Loading NER model: %s", settings.model_name)
+    try:
+        from transformers import pipeline as hf_pipeline
+
+        ner_pipeline = hf_pipeline(
+            "ner",
+            model=settings.model_name,
+            cache_dir=settings.model_cache_dir,
+        )
+        logger.info("NER model loaded successfully from %s", settings.model_cache_dir)
+    except Exception as e:
+        logger.error("Failed to load NER model: %s", e, exc_info=True)
+        # Don't fail startup — extraction will fail at request time
+        ner_pipeline = None
+
+    app.state.ner_pipeline = ner_pipeline
+    logger.info("Application startup complete")
+
+    yield
+
+    # Shutdown
+    logger.info("Application shutting down")
+
+
+def create_app() -> FastAPI:
+    """Create and configure the FastAPI application."""
+    app = FastAPI(
+        title="Multi-Tenant Entity Extraction Service",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    # Health endpoint (no auth)
+    @app.get("/health")
+    async def health() -> dict:
+        return {"status": "ok"}
+
+    # Include tenant API router
+    from app.api.tenants import router as tenants_router
+    app.include_router(tenants_router)
+
+    # Mount static files
+    static_dir = Path("static")
+    if static_dir.exists():
+        app.mount("/static", StaticFiles(directory="static"), name="static")
+
+    return app
+
+
+def main() -> None:
+    """Main entry point — parse args, load config, create app, start server."""
+    args = parse_args()
+    settings = load_config(args.config)
+
+    # Setup structured logging
+    setup_logging()
+
+    # Create the app and store settings
+    app = create_app()
+    app.state.settings = settings
+
+    # Wire settings into the tenants API dependency
+    from app.api.tenants import settings_dep as _sd
+    import app.api.tenants as tenants_module
+    tenants_module.settings_dep = settings
+
+    # Add auth middleware (wraps the app)
+    app.add_middleware(StubAuthMiddleware, settings=settings)
+
+    # Start the server
+    import uvicorn
+
+    logger.info(
+        "Starting server on port %d",
+        settings.server_port,
+    )
+    uvicorn.run(
+        app,
+        host="0.0.0.0",
+        port=settings.server_port,
+        log_level="warning",  # Our JSON logger handles info+
+    )
+
+
+if __name__ == "__main__":
+    main()

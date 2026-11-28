@@ -1,7 +1,7 @@
 # 003. Deployment Topology — Single Process, Local Host, No Containers
 
 ## Status
-Proposed
+Accepted
 
 ## Context
 The requirement explicitly states: "Docker is not available on the development machine" (§6 Delivery Constraints). The deployment method is listed as "Open – Blocking (DevOps)" in the Open Questions. The decision register (DEC-005, DEC-006) identifies both the deployment method and production hosting as unresolved.

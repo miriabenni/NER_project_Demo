@@ -1,0 +1,36 @@
+schema: spec-driven
+
+context: |
+  Multi-tenant NER entity extraction service: Python 3.11+ with FastAPI (async),
+  Hugging Face transformers pipeline for dslim/bert-base-NER, embedded SQLite (WAL mode),
+  single HTML page with vanilla JS for frontend. No Docker, no external services,
+  no containers — runs directly on host as one Python process. Stub auth via
+  X-Tenant-ID header. Tenant isolation enforced via tenant_id on every query,
+  injected by the data-access layer. Model pre-loaded at startup.
+  Background extraction via asyncio task queue.
+
+rules:
+  proposal:
+    - Address tenant isolation enforcement for every data-access change
+    - Include stub auth middleware implications when adding endpoints
+    - Note whether the change touches the extraction pipeline (model loading, background tasks)
+    - Include a Non-goals section
+
+  specs:
+    - Use observable SHALL requirements with Given/When/Then scenarios
+    - Every SHALL must be testable (automated or manual)
+    - Tenant isolation SHALL scenarios must verify cross-tenant queries return zero results
+    - Include pagination for all collection endpoints (governance rule: collection-endpoints-must-paginate)
+
+  design:
+    - Honor the 4-capability limit (BR-005, FR-011)
+    - No Docker, no external database server, no real authentication
+    - SQLite WAL mode for concurrent reads during writes
+    - Model is loaded once at startup and reused; do not reload per-request
+    - All SQL uses parameterized queries (governance: parameterized-queries-only)
+
+  tasks:
+    - Keep tasks small enough to verify independently
+    - Include tests for every behavioral change (governance: tests-required-for-behavior-change)
+    - Include structured logging for key operations (governance: observability-minimum-for-new-services)
+    - Include migration steps when schema changes

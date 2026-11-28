@@ -1,0 +1,18 @@
+{
+  "server_port": 8000,
+  "database_path": "data/entities.db",
+  "upload_dir": "data/uploads",
+  "max_upload_size_mb": 10,
+  "model_name": "dslim/bert-base-NER",
+  "model_cache_dir": "models",
+  "test_users": {
+    "tenantA": [
+      {"username": "adminA", "role": "admin"},
+      {"username": "userA", "role": "user"}
+    ],
+    "tenantB": [
+      {"username": "adminB", "role": "admin"},
+      {"username": "userB", "role": "user"}
+    ]
+  }
+}
