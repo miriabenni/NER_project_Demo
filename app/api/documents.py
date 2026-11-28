@@ -9,6 +9,8 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from starlette.requests import Request
 
 from app.config import Settings
+from app.database.connection import execute_write
+from app.models.entity import ExtractionTask
 from app.services.document import list_documents, save_document, validate_pdf_has_text_layer
 from app.api.tenants import _get_settings
 
@@ -83,12 +85,28 @@ async def upload_document(
     # Save the document
     doc = await save_document(tenant_id, filename, content, ext, settings)
 
-    # Trigger background extraction dispatch (stub — CAP-3 will implement the actual extraction)
-    # For now, the document stays in "uploaded" status until CAP-3 picks it up
+    # Dispatch background extraction with the authenticated tenant context.
+    # The worker owns every subsequent query and filters by tenant_id itself.
+    if doc.id is None:
+        raise HTTPException(status_code=500, detail="Document record was not created")
+    await execute_write(
+        "UPDATE documents SET processing_status = 'extracting' WHERE id = ? AND tenant_id = ?",
+        (doc.id, tenant_id),
+    )
+    queue = getattr(request.app.state, "extraction_queue", None)
+    if queue is not None:
+        await queue.enqueue(
+            ExtractionTask(
+                document_id=doc.id,
+                tenant_id=tenant_id,
+                model_name=settings.model_name,
+            )
+        )
     logger.info(
         "Document %s uploaded by tenant %s, queued for extraction",
         filename,
         tenant_id,
+        extra={"operation": "extraction_queued", "tenant_id": tenant_id, "document_id": doc.id},
     )
 
     return {
