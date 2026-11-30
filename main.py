@@ -54,7 +54,9 @@ async def lifespan(app: FastAPI):
         ner_pipeline = hf_pipeline(
             "ner",
             model=settings.model_name,
-            cache_dir=settings.model_cache_dir,
+            # ``cache_dir`` belongs to the model's from_pretrained loader,
+            # not TokenClassificationPipeline. Pass it through model_kwargs.
+            model_kwargs={"cache_dir": settings.model_cache_dir},
             aggregation_strategy="simple",
         )
         logger.info("NER model loaded successfully from %s", settings.model_cache_dir)
