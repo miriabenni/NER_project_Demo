@@ -4,19 +4,21 @@
 
 This increment packages the already-built and QA'd multi-tenant entity extraction service as a single Docker Compose stack and closes the two gaps in the browser page that already exists. One documented command brings up the API, the pre-trained NER model, the SQLite store and the page; the data and model cache live in named volumes so a restart neither loses work nor re-downloads weights. The page is improved in place: the free-text tenant/username boxes become a picker backed by a new paginated user-list endpoint, and the entity review table gains the position the API already returns.
 
-The stack remains a modular monolith on one process, bounded to local/demo machines with the existing stub header auth and no HTTPS. Nothing in the model, data model, business rules or existing API responses changes. Four previously open architecture selections are settled here from the human's answers at the Design-direction step: CPU-only slim base image, a paginated user-list endpoint, published environment-variable names with JSON-encoded `TEST_USERS` and `config.json` defaults, and a single readiness-aware `/health` probe.
+The stack remains a modular monolith on one process, bounded to local/demo machines with the existing stub header auth and no HTTPS. Nothing in the model, data model, business rules or existing API responses changes. Four previously open architecture selections are settled here: CPU-only slim base image, a paginated user-list endpoint, published environment-variable names with JSON-encoded `TEST_USERS` and `config.json` defaults, and a single readiness-aware `/health` probe. They were settled for this same BRD in the sibling run's Design-direction step and are recorded in the Accepted ADRs 004 (base image), 007 (user-list endpoint), 006 (env names/encoding) and 005 (health probe) respectively; this run adopts those Accepted ADRs as its baseline and does not reopen them. This run's own human answered DEC-001…DEC-005 on 2026-11-30, and those answers are reconciled explicitly below.
 
 ## Background / Context
 
 The base service was built and QA'd in the earlier run (`simple-multi-tenant-entity-extraction-service-20261127`), with a build-only QA verdict and no deployment. Its approved requirement and design live at `docs/requirement/simple-multi-tenant-entity-extraction-service.md` and `docs/design/simple-multi-tenant-entity-extraction-service.md`; its decisions are ADR-001 (FastAPI backend), ADR-002 (Hugging Face Transformers runtime) and ADR-003 (single process, local host, explicitly no Docker). Openspec capability specs exist under `openspec/specs/`, with archived change packages under `openspec/changes/archive/`. There are no C4 diagram files and no standalone NFR document; the prior NFR table is in the earlier design document.
 
-This increment's approved requirement is `docs/requirement/docker-packaging-and-single-page-ui.md`. It confirms DEC-001 (improve the existing page), DEC-002 (local/demo only, stub sign-in, no HTTPS), DEC-003 (demo/synthetic data only for this increment; formal classification outstanding), DEC-004 (model downloaded once into a persistent volume on first start), DEC-005 (normal IRIS gate approval, no fixed deadline/budget), and a ceiling of two capabilities. It lifts the no-Docker restriction and mandates a superseding ADR.
+The approved authority for **this run** is `docs/requirement/containerise-the-entity-extraction-service-and-add-one-ui-screen.md` (v1.1, Analysis gate approved 2026-11-30). The sibling baseline at `docs/requirement/docker-packaging-and-single-page-ui.md` is retained for cross-reference and its FR/BR/RS/DEC/ASM/DEP/RSK identifiers were deliberately preserved in this run's requirement, so this design and `docs/decomposition/01-docker-packaging-and-single-page-ui.md` keep their references. No human answer was inherited from the sibling run. This run's requirement confirms, from its own human on 2026-11-30, DEC-001 (improve the existing page — add entity position and a proper test-user picker, keep working upload and review), DEC-002 (local/demo machines only; stub sign-in and no HTTPS accepted, no extra controls needed), DEC-003 (demo/synthetic data only for this increment, formal classification still owed), DEC-004 (internet available on first start; weights downloaded once into the persistent volume and reused, slower first start accepted), DEC-005 (normal IRIS gate approval, no fixed date or budget), and a ceiling of two capabilities. It lifts the no-Docker restriction and mandates a superseding ADR.
 
-The InCode baseline (`.incode-opencode/governance/baseline-policy.json`, vendored at `/home/miria/Documents/Iris/ai_native_development_platform/incode-opencode/governance/baseline-policy.json`) makes `boundary-decision-requires-adr` non-overridable for deployment-topology and persistence changes. `active.json` names no customer, so no overlay modifies the baseline. The architecture-analyst's HITL assessment is **no**: the contradiction between the approved requirement and ADR-003/AGENTS.md is resolved by a human-backed decision (DEC-010), not by an unresolved ambiguity.
+The InCode baseline (vendored at `/home/miria/Documents/Iris/ai_native_development_platform/incode-opencode/governance/baseline-policy.json`) makes `boundary-decision-requires-adr` non-overridable for deployment-topology and persistence changes. Its `threat-model-required-for-new-external-boundaries` and `identity-provider-public-registration-requires-review` rules are conditional here: this stack introduces no public API, webhook, external IdP or self-service signup, and the Compose host mapping is pinned to loopback (§A), so no STRIDE artifact is required while DEC-002 holds. `customers/active.json` names no customer, so no overlay modifies the baseline. A fresh architecture-analyst pass for this run returned **HITL Assessment: Required: no**: the contradiction between the approved requirement and ADR-003/AGENTS.md is resolved by the documented DEC-010 direction (supersede ADR-003 with ADR-004 and lift the stale text), not by an unresolved ambiguity. It also confirmed ADR-003 is explicitly Superseded by ADR-004 and ADR-004/005/006/007 are Accepted, so decision history is intact and no renumbering is needed.
 
-`## Codebase Discovery Findings` records what the implemented code actually does, gathered by read-only discovery. The design below is written against these findings, not against the stale documentation described in them.
+`## Codebase Discovery Findings` records what the implemented code actually does. It was re-verified for this run by a read-only `codebase-discovery` pass over the live workspace; the design below is written against those findings, not against the stale documentation described in them.
 
 ## Codebase Discovery Findings
+
+Findings below were independently re-traced against the live workspace for this run (`Codebase: existing`) and agree with the "Current State" evidence in this run's approved requirement. They are the authority for how the service behaves today; no design below assumes behaviour the code does not have.
 
 **1. The page exists and is served today.** `static/index.html:1-241` is a self-contained page (inline CSS `:7-27`, markup `:29-82`, vanilla JS `:84-239`). `main.py:110-112` serves it at `/` via `FileResponse(Path("static") / "index.html")`; `main.py:120-123` mounts `/static` conditionally on `Path("static").exists()`. Both paths are CWD-relative. `app/middleware/auth.py:27-34` exempts `/health`, `/` and `/static/`. Tenant and username are **free-text inputs** defaulting to `tenantA` / `adminA` (`static/index.html:33-38`), not a picker. Three in-page views are toggled by navigation buttons (`static/index.html:40-44`, `:85`, `:94-103`); there is no URL routing.
 
@@ -63,7 +65,7 @@ One Docker Compose project with **one application service** (`entity-extraction`
 
 - Base image: official **CPU-only `python:3.11-slim`** (DEC-012(a)). Dependencies installed from the pinned `requirements.txt:1-10`. No GPU variant, no extra services. Rationale: the confirmed portability objective (FR-001, NFR-PORT-001) requires the stack to start on any Docker machine; no GPU hardware is stated (ASM-001); the 30 s target is proven on CPU (NFR-PERF-001).
 - `WORKDIR /app`; copy `main.py`, `app/`, `static/`, `config.json` and `requirements.txt` into the image. This makes the CWD-relative paths at `main.py:112,121-123` and `app/config.py:67,94` resolve correctly.
-- Container command remains **`python main.py`**, because middleware is added and settings are wired inside `main()` (`main.py:128-159`) rather than in `create_app()`. Uvicorn already binds `0.0.0.0` (`main.py:156`). Compose maps host `${SERVER_PORT:-8000}` to the same container port.
+- Container command remains **`python main.py`**, because middleware is added and settings are wired inside `main()` (`main.py:128-159`) rather than in `create_app()`. Uvicorn already binds `0.0.0.0` inside the container (`main.py:156`). Compose publishes `127.0.0.1:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}` — the host side is **explicitly pinned to loopback**. This is what actually enforces the local/demo boundary (DEC-002, SEC-005): a bare `${SERVER_PORT}:${SERVER_PORT}` mapping would expose the stub-auth, unauthenticated-health stack on every host interface and would create a new externally-reachable boundary requiring a STRIDE threat model and a fresh ADR under `threat-model-required-for-new-external-boundaries`. Remote access is out of scope for this increment.
 - Compose `depends_on` is not needed: there is only one service. No Redis, queue service or external database is introduced.
 - The stack is local/demo only (DEC-002): port bound to loopback by default, stub sign-in, no TLS, no public hostname.
 
@@ -106,7 +108,7 @@ Reset semantics (DEC-007): the README documents `docker compose down` as the nor
 - `503 {"status": "not_ready"}` while the model is loading or after a load failure; no exception escapes the handler.
 - The endpoint stays unauthenticated and gains one structured log line on each readiness transition, consistent with `app/logging_config.py`.
 
-The Compose `healthcheck` probes `http://127.0.0.1:${SERVER_PORT:-8000}/health` using a Python standard-library `urllib` one-liner (the slim image has no `curl`), with interval/timeout/retries and a `start_period` sized to cover the first-start model fetch (the recommended cold-start bound in NFR-START-001 plus margin). Compose does not restart an unhealthy container by default; an operator seeing `unhealthy` checks the structured logs. This design keeps the minimal-change, one-probe option chosen by the human; the liveness/readiness conflation is acceptable only under the local/demo boundary (DEC-002) and must be revisited if exposure changes.
+The Compose `healthcheck` probes `http://127.0.0.1:${SERVER_PORT:-8000}/health` using a Python standard-library `urllib` one-liner (the slim image has no `curl`), with interval/timeout/retries and a `start_period` sized to cover the first-start model fetch (the recommended cold-start bound in NFR-START-001 plus margin). Compose does not restart an unhealthy container by default; an operator seeing `unhealthy` checks the structured logs. This design keeps the minimal-change, one-probe option chosen by the human; the liveness/readiness conflation is acceptable only under the local/demo boundary (DEC-002) and must be revisited if exposure changes. The endpoint stays unauthenticated only because the Compose host mapping is loopback-pinned (§A) and `/health` returns no tenant data; binding any other host interface invalidates that justification and re-triggers the threat-model rule in `baseline-policy.json:57-64`.
 
 ### E. Page improvements and the user-list endpoint
 
@@ -194,6 +196,8 @@ Manual, operator-run on local/demo machines; no environment ladder, promotion or
 
 ## Deployment (manual)
 
+**Mode: manual.** This run's approved requirement settles the deployment mode explicitly ("Deployment strategy — manual, on any Docker-equipped machine"; §6 excludes Kubernetes, cloud, CI/CD, registries, HTTPS and reverse proxies; DEC-002 bounds the stack to local/demo machines). The operator deploys the build themselves with the documented Compose commands; IRIS neither deploys nor health-checks it. No `plan`-mode deployment plan with an environment ladder is authored for this run — a ladder would contradict the confirmed scope. The only deployment document is this section, which is the runbook. Normal IRIS gate approval applies to the package (DEC-005); no fixed date or budget constrains it.
+
 **How this is deployed today.** `start.sh:1-2` runs `exec python main.py "$@"` on the host after `pip install -r requirements.txt`; the procedure is documented in `docs/design/deployment-plan.md:19-108` (host directories, systemd unit, `curl` health check). There is no Dockerfile, Compose file or README in the repository. That plan is now **superseded** by ADR-004 and ADR-005 plus this section: it describes the host-process topology, promises env vars no code reads (`:83`), and documents health responses that do not match `main.py:92-95`. It must not be used as the runbook for this increment.
 
 **What this change asks of whoever deploys it.**
@@ -203,7 +207,7 @@ Manual, operator-run on local/demo machines; no environment ladder, promotion or
 - Two named volumes hold `/app/data` and `/app/models`; back up the data volume if the demo data matters. The model cache is recreated on the next start if deleted.
 - Environment variable **names** (never values): `SERVER_PORT`, `DATABASE_PATH`, `UPLOAD_DIR`, `MAX_UPLOAD_SIZE_MB`, `MODEL_NAME`, `MODEL_CACHE_DIR`, `TEST_USERS`. `TEST_USERS` is a JSON object in the tenant-keyed shape of `config.json:8-17`. Unset variables fall back to `config.json` and then built-in defaults.
 - First start needs internet access to fetch `dslim/bert-base-NER` into the model volume; warm starts are offline.
-- Entry point: `http://localhost:<SERVER_PORT>/`; health: `GET /health` (503 until ready); API docs: `/docs`. Stub auth uses `X-Tenant-ID` and `X-Username`, selected from the page picker.
+- Entry point: `http://localhost:<SERVER_PORT>/`, reachable only from the local machine because Compose publishes on `127.0.0.1`; health: `GET /health` (503 until ready); API docs: `/docs`. Stub auth uses `X-Tenant-ID` and `X-Username`, selected from the improved page's test-user picker (DEC-001); the review table now also shows entity position.
 - **Boundary:** local/demo machines only; stub sign-in and no HTTPS are accepted for this increment (DEC-002). Demo/synthetic data only; formal classification is outstanding before any real data is used (DEC-003).
 - Migrating the existing host `data/entities.db` and `data/uploads/` is opt-in and non-destructive (DEC-011); the README documents an explicit copy into the data volume. No automatic migration.
 
@@ -238,10 +242,11 @@ Non-blocking items that do not stop the Design gate. Each has a named owner from
 10. **OQ-10 — Backup, SLOs, service owner, rollback detail:** not stated for the local/demo stack. Owner Operations/DevOps.
 11. **OQ-11 — QA target and sample data (DEP-006/DEP-008):** a Docker-capable QA host and test documents are not yet provided. Owner QA/DevOps.
 12. **OQ-12 — Deep Review for this run:** not answered in the requirement; the Orchestrator asks it at its own step.
+13. **OQ-13 — Stale no-Docker governance text (DEC-010):** `AGENTS.md:17,115` and `openspec/config.yaml:6-7,27` still prohibit Docker while ADR-004 is Accepted. Architecture decided the direction (lift the text); the file edit itself remains an owned follow-up. Owner Architect.
 
 ## Decision Resolution
 
-The four open architecture selections put to the human at the Design-direction step are resolved as follows and are not reopened:
+The three technology-table rows marked `Open for architecture decision` (base image, env-variable names / `test_users` encoding, health-probe mechanism) plus the test-user picker mechanism were resolved for this same BRD in the sibling run's Design-direction step and are already recorded in Accepted ADRs. This run adopts those Accepted ADRs as its baseline — the stack and architecture style are mandated by the requirement and by ADR-004, so there is no new direction choice to put to this run's human. They are resolved as follows and are not reopened:
 
 | Decision | Resolution | Where implemented |
 | --- | --- | --- |
@@ -250,14 +255,14 @@ The four open architecture selections put to the human at the Design-direction s
 | DEC-008 — Env names and `TEST_USERS` encoding | Published names, JSON-encoded `TEST_USERS`, `config.json` as defaults | §C; ADR-006 |
 | DEC-009 — Health readiness mechanism | Make `/health` readiness-aware with one probe | §D; ADR-005 |
 
-DEC-001…DEC-005 remain confirmed and untouched (DEC-010's ADR work is recorded in ADR-004). DEC-007 (reset semantics) follows the recorded recommendation in §B; DEC-011 (host-data migration) is opt-in in the Deployment section.
+DEC-001…DEC-005 were answered by **this run's human on 2026-11-30** (not inherited) and remain confirmed and untouched by this design: improve the existing page (DEC-001), local/demo only (DEC-002), demo/synthetic data only with classification still owed (DEC-003), download the model once into the volume with first-start internet (DEC-004), and normal IRIS gate approval with no fixed date/budget (DEC-005). Each is reflected in §A/§B/§E, the Deployment (manual) section and the ADRs. DEC-010's ADR work is recorded in ADR-004; the remaining governance text edit in `AGENTS.md` and `openspec/config.yaml` is an owned follow-up (Open Question OQ-13). DEC-007 (reset semantics) follows the recorded recommendation in §B; DEC-011 (host-data migration) is opt-in in the Deployment section.
 
 ## Requirement Traceability
 
 | Requirement ID | Covered By |
 | --- | --- |
 | FR-001 | TDD §A, §B, Deployment (manual); ADR-004 |
-| FR-002 | ADR-004 (supersedes ADR-003); governance edits to `AGENTS.md` and `openspec/config.yaml` |
+| FR-002 | ADR-004 (supersedes ADR-003, Accepted); stale-text clean-up in `AGENTS.md` / `openspec/config.yaml` tracked as OQ-13 (open, owned — not yet applied) |
 | FR-003 | TDD §B (entity-data volume); ADR-005 |
 | FR-004 | TDD §B (model-cache volume, offline warm start); ADR-005; ADR-002 unchanged |
 | FR-005 | TDD §C; ADR-006 |
@@ -274,6 +279,16 @@ DEC-001…DEC-005 remain confirmed and untouched (DEC-010's ADR work is recorded
 | FR-016 | TDD Rollout Plan (CAP-001 packaging, CAP-002 page) |
 | FR-017 | TDD Data Model / API Changes (only `/api/users` added) |
 | FR-018 | TDD NFR table row NFR-PERF-001 |
+| BR-001 | TDD §A; ADR-004 (Docker permitted, ADR-003 superseded) |
+| BR-002 | TDD §F, Testing Strategy; ADR-004, ADR-005 |
+| BR-003 | TDD §B (model-cache volume, offline warm start); ADR-005 |
+| BR-004 | TDD §C; ADR-006 |
+| BR-005 | TDD §D; ADR-005 |
+| BR-006 | TDD §E (page uses existing API, no new rules); ADR-007 |
+| BR-007 | TDD Data Model / API Changes (only `/api/users` added) |
+| BR-008 | TDD Rollout Plan (CAP-001 packaging, CAP-002 page) |
+| BR-009 | TDD §E (one page, in-page views, no routing) |
+| BR-010 | TDD §E, §F (explicit `tenant_id` filters); ADR-007 |
 | RS-001 | TDD Testing Strategy (container smoke, page 200) |
 | RS-002 | TDD Testing Strategy (upload + entities incl. position) |
 | RS-003 | TDD Testing Strategy (correction audit) |

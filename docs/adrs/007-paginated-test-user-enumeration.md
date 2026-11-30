@@ -1,7 +1,7 @@
 # 007. Paginated Test-User Enumeration Endpoint for the Page Picker
 
 ## Status
-Proposed
+Accepted
 
 ## Context
 FR-010 requires a proper test-user picker on the single page. Codebase discovery found two free-text inputs defaulting to `tenantA` / `adminA` (`static/index.html:33-38`) and **no route that lists tenants or users** — the complete route list is in `main.py:93,110,123`, `app/api/documents.py:24,116,138`, `app/api/entities.py:40,55,87` and `app/api/tenants.py:33,45`. Hardcoding the seeded users in the page would break DEC-008, because test users become environment-configurable. Rendering the list into the page at serve time was rejected by the human.

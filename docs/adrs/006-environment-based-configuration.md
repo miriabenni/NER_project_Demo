@@ -1,7 +1,7 @@
 # 006. Environment-Based Configuration with Working Defaults
 
 ## Status
-Proposed
+Accepted
 
 ## Context
 FR-005 and NFR-CONFIG-001 require port, data location and test users to be configurable through environment variables with working defaults and no committed secrets. Codebase discovery found that `app/config.py:53-86` reads only `config.json`, although its docstrings (`:1,56`) and the earlier `docs/design/deployment-plan.md:83` claim env fallback that does not exist. `config.json:8-17` stores `test_users` as a tenant-keyed object mapping each tenant to a list of `{username, role}`; `StubAuthMiddleware` builds its allowed tenants from those keys (`app/middleware/auth.py:20-24`) and tenant seeding consumes the same structure (`app/services/tenant.py:13-57`). `app/database/schema.py:112-115` hardcodes `Path("data/entities.db")` in `schema_exists()` even when settings override the path.
